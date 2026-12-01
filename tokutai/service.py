@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Protocol
 
-from sqlalchemy import and_, delete, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from . import db
@@ -14,7 +14,7 @@ from .bizdays import add_business_days, business_days_between
 from .corporate import CompanyNormalizer
 from .db import Case, NotifyLog, ProcessedMail
 from .graph import GraphAuthRequired
-from .mailparse import KIND_CREATE, KIND_DONE, classify, html_to_text, parse_body
+from .mailparse import KIND_CREATE, KIND_DELETE, KIND_DONE, classify, html_to_text, parse_body
 from .settings import Settings
 
 log = logging.getLogger(__name__)
@@ -24,6 +24,11 @@ ALERT_PROCESS = "未処理"
 ALERT_DEFECT = "補正未着"
 NOTE_UNSEEN = "受付メール未確認"
 NOTE_DONE_AFTER_CANCEL = "取りやめ後に処理完了メールを受信"
+CANCEL_REASON_DELETE_MAIL = "案件削除メール"  # 案件削除メールで取りやめにしたときの理由
+NOTE_DELETED_AFTER_DOCS = "書類到着後に案件削除メールを受信（要確認）"
+NOTE_DELETED_AFTER_DONE = "処理済の後に案件削除メールを受信（要確認）"
+# 案件削除メールに対応する前の版が読み飛ばした分を、さかのぼって取り込んだかの記録
+META_DELETE_SCANNED = "delete_scanned"
 RETENTION_DAYS = 365  # 処理済・取りやめの案件を残す期間
 
 
@@ -284,6 +289,7 @@ class MailSource(Protocol):
 class SyncResult:
     new_cases: int = 0
     done_cases: int = 0
+    cancelled_cases: int = 0  # 案件削除メールで取りやめにした件数
     notified: int = 0
     errors: list[str] = field(default_factory=list)
     auth_required: bool = False  # サインインが切れていて、再サインインが必要
@@ -371,7 +377,28 @@ def apply_mail(s: Session, norm: CompanyNormalizer, kind: str, case_no: str, com
             if c.cancel_date:  # 取りやめにしたあとで処理完了メールが届いた場合は、処理済を優先し、備考に残す
                 _append_note(c, NOTE_DONE_AFTER_CANCEL)
             res.done_cases += 1
+    elif kind == KIND_DELETE:
+        if c is None:
+            c = Case(case_no=case_no, company="", received_date=None, note=NOTE_UNSEEN)
+            s.add(c)
+        if c.done_date:  # 処理済は取りやめにしない。食い違いは、備考で知らせる
+            _append_note(c, NOTE_DELETED_AFTER_DONE)
+        elif c.cancel_date is None:
+            received_docs = bool(c.docs_date or c.defect_date)  # 不備の案件も、書類は一度届いている
+            record_cancel(c, recv, CANCEL_REASON_DELETE_MAIL)
+            if received_docs:
+                _append_note(c, NOTE_DELETED_AFTER_DOCS)
+            res.cancelled_cases += 1
     s.flush()
+
+
+def _delete_backfill_since(s: Session) -> datetime | None:
+    """未完了の案件のうち、最も古い案件作成日の前日。案件削除メールは、案件の作成より後にしか届かない。"""
+    oldest = s.scalar(select(func.min(Case.received_date)).where(
+        Case.done_date.is_(None), Case.cancel_date.is_(None)))
+    if oldest is None:
+        return None
+    return datetime.combine(oldest - timedelta(days=1), time.min).astimezone()
 
 
 def import_mails(s: Session, st: Settings, source: MailSource, norm: CompanyNormalizer,
@@ -383,13 +410,20 @@ def import_mails(s: Session, st: Settings, source: MailSource, norm: CompanyNorm
     else:
         since = datetime.now().astimezone() - timedelta(days=max(1, st.initial_days))
     started = datetime.now().astimezone()
-    messages = source.fetch_messages(folder_id, since, interactive)
+    fetch_since = since
+    if last and st.kw_delete and not db.get_meta(s, META_DELETE_SCANNED):
+        backfill = _delete_backfill_since(s)
+        if backfill:
+            fetch_since = min(since, backfill)
+    messages = source.fetch_messages(folder_id, fetch_since, interactive)
     messages.sort(key=lambda m: m.received)
     for m in messages:
         if s.get(ProcessedMail, m.mail_id):
             continue
-        kind = classify(m.subject, st.kw_create, st.kw_done)
+        kind = classify(m.subject, st.kw_create, st.kw_done, st.kw_delete)
         if kind is None:
+            continue
+        if m.received < since and kind != KIND_DELETE:  # さかのぼった期間からは、案件削除メールだけを取り込む
             continue
         body = html_to_text(m.body) if m.body_is_html else m.body
         parsed = parse_body(kind, body)
@@ -402,6 +436,8 @@ def import_mails(s: Session, st: Settings, source: MailSource, norm: CompanyNorm
         s.add(ProcessedMail(mail_id=m.mail_id, kind=kind, case_no=parsed.case_no))
         log.info("取り込み: %s %s", kind, parsed.case_no)
     db.set_meta(s, "last_sync", started.isoformat())
+    if st.kw_delete:
+        db.set_meta(s, META_DELETE_SCANNED, "1")
     s.commit()
 
 

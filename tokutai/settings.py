@@ -14,6 +14,7 @@ class Settings:
     folder_name: str = ""
     kw_create: str = "特退金脱退案件作成"
     kw_done: str = "特退金制度申し込み"
+    kw_delete: str = "特退金脱退案件削除"
     warn_docs_days: int = 7
     warn_process_days: int = 3
     warn_defect_days: int = 7
@@ -53,7 +54,7 @@ class Settings:
 # 共有のデータベースにつないでいるときは、これらの設定を全員で共有する（データベースに置く）。
 # それ以外（Outlookの接続先、画面の並び順、自動起動など）は、このPCだけの設定。
 SHARED_FIELDS = (
-    "kw_create", "kw_done", "warn_docs_days", "warn_process_days", "warn_defect_days",
+    "kw_create", "kw_done", "kw_delete", "warn_docs_days", "warn_process_days", "warn_defect_days",
     "manager_emails", "notify_enabled", "insurer_email", "remind_days",
     "remind_subject", "remind_intro", "remind_outro",
 )

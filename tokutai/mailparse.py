@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 KIND_CREATE = "create"
 KIND_DONE = "done"
+KIND_DELETE = "delete"
 
 _CASE_RE = re.compile(r"案件番号\s*[:：]\s*([A-Za-z]\d+)")
 _COMPANY_RE = re.compile(r"上記書類を\s*(.+?)\s*様へ", re.S)
@@ -18,8 +19,10 @@ def _squash(s: str) -> str:
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", s or ""))
 
 
-def classify(subject: str, kw_create: str, kw_done: str) -> str | None:
+def classify(subject: str, kw_create: str, kw_done: str, kw_delete: str) -> str | None:
     subj = _squash(subject)
+    if kw_delete and _squash(kw_delete) in subj:
+        return KIND_DELETE
     if kw_create and _squash(kw_create) in subj:
         return KIND_CREATE
     if kw_done and _squash(kw_done) in subj:

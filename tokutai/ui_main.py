@@ -327,7 +327,7 @@ class MainWindow(QMainWindow):
         self._reminder_open = False  # 催促メールの確認ダイアログを開いている間
         self._auth_required = False  # サインイン切れ中
         self._auth_dialog_date: date | None = None  # サインイン切れのダイアログを出した日（1日1回）
-        self._totals = {"new": 0, "done": 0, "notified": 0}
+        self._totals = {"new": 0, "done": 0, "cancelled": 0, "notified": 0}
         self._last_update = "-"
         self.undo_stack = service.UndoStack()
         self._is_operator = True  # 担当者か（1台用では常に True）。共有のときは reload のたびに確かめ直す
@@ -743,7 +743,7 @@ class MainWindow(QMainWindow):
         t = self._totals
         err = f"　｜　⚠ {self._last_error[0]}" if self._last_error else ""
         self.status.setText(
-            f"最終更新 {self._last_update}　新規 {t['new']}件　処理済 {t['done']}件　通知送信 {t['notified']}件{err}")
+            f"最終更新 {self._last_update}　新規 {t['new']}件　処理済 {t['done']}件　取りやめ {t['cancelled']}件　通知送信 {t['notified']}件{err}")
 
     # ---------- 同期 ----------
     def _apply_timer(self) -> None:
@@ -782,6 +782,7 @@ class MainWindow(QMainWindow):
         self.btn_sync.setEnabled(True)
         self._totals["new"] += res.new_cases
         self._totals["done"] += res.done_cases
+        self._totals["cancelled"] += res.cancelled_cases
         self._totals["notified"] += res.notified
         self._last_error = res.errors
         # 通信エラーなどで認証状態が分からない回は、直前の状態を保つ（バナーを消さない）
