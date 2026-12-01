@@ -30,6 +30,7 @@ class SettingsDialog(QDialog):
         self.folder = QLineEdit(s.folder_name)
         self.kw_create = QLineEdit(s.kw_create)
         self.kw_done = QLineEdit(s.kw_done)
+        self.kw_delete = QLineEdit(s.kw_delete)
         self.warn_docs = NoWheelSpinBox(); self.warn_docs.setRange(1, 60); self.warn_docs.setValue(s.warn_docs_days)
         self.warn_proc = NoWheelSpinBox(); self.warn_proc.setRange(1, 60); self.warn_proc.setValue(s.warn_process_days)
         self.warn_defect = NoWheelSpinBox(); self.warn_defect.setRange(1, 60); self.warn_defect.setValue(s.warn_defect_days)
@@ -60,7 +61,8 @@ class SettingsDialog(QDialog):
         inner = QVBoxLayout(body)
         for title, rows in (
             ("接続", [("テナントID", self.tenant), ("クライアントID", self.client), ("Outlookのフォルダ名", self.folder)]),
-            ("判定（件名キーワード）", [("案件作成メール", self.kw_create), ("処理完了メール", self.kw_done)]),
+            ("判定（件名キーワード）", [("案件作成メール", self.kw_create), ("処理完了メール", self.kw_done),
+                                      ("案件削除メール", self.kw_delete)]),
             ("警告（営業日）", [("書類未着の基準日数", self.warn_docs), ("未処理の基準日数", self.warn_proc),
                                   ("補正待ち（不備連絡後）の基準日数", self.warn_defect)]),
             ("通知", [("管理職1の宛先", self.mgr1), ("管理職2の宛先", self.mgr2), ("", self.notify)]),
@@ -102,6 +104,7 @@ class SettingsDialog(QDialog):
         s.tenant_id, s.client_id = self.tenant.text().strip(), self.client.text().strip()
         s.folder_name = self.folder.text().strip()
         s.kw_create, s.kw_done = self.kw_create.text().strip(), self.kw_done.text().strip()
+        s.kw_delete = self.kw_delete.text().strip()
         s.warn_docs_days, s.warn_process_days = self.warn_docs.value(), self.warn_proc.value()
         s.warn_defect_days = self.warn_defect.value()
         s.manager_emails = mails

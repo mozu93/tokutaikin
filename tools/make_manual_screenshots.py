@@ -156,7 +156,7 @@ def main() -> int:
     win.tray.showMessage = lambda *a, **k: None  # 吹き出しは出さない
     win._known_alerts = set()
     win._last_update = today.strftime("%m/%d ") + "09:30"
-    win._totals = {"new": 3, "done": 1, "notified": 2}
+    win._totals = {"new": 3, "done": 1, "cancelled": 1, "notified": 2}
     win._last_error = []
     win.resize(1700, 780)
     win.show()

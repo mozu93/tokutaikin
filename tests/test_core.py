@@ -10,7 +10,7 @@ from tokutai import db, paths, service  # noqa: E402
 from tokutai.bizdays import business_days_between  # noqa: E402
 from tokutai.corporate import CompanyNormalizer, NOTE_AMBIGUOUS, NOTE_UNKNOWN, load_table  # noqa: E402
 from tokutai.graph import GraphAuthRequired, GraphError, MailItem  # noqa: E402
-from tokutai.mailparse import KIND_CREATE, KIND_DONE, classify, parse_body  # noqa: E402
+from tokutai.mailparse import KIND_CREATE, KIND_DELETE, KIND_DONE, classify, parse_body  # noqa: E402
 from tokutai.settings import Settings  # noqa: E402
 
 
@@ -38,9 +38,15 @@ def test_company_notes(norm):
 
 
 def test_classify_and_parse():
-    assert classify("特退金 脱退案件作成のお知らせ", "特退金脱退案件作成", "特退金制度申し込み") == KIND_CREATE
-    assert classify("〇〇生命：特退金制度申し込み", "特退金脱退案件作成", "特退金制度申し込み") == KIND_DONE
-    assert classify("関係ないメール", "特退金脱退案件作成", "特退金制度申し込み") is None
+    st = Settings()
+    kws = (st.kw_create, st.kw_done, st.kw_delete)
+    assert classify("特退金 脱退案件作成のお知らせ", *kws) == KIND_CREATE
+    assert classify("〇〇生命：特退金制度申し込み", *kws) == KIND_DONE
+    assert classify("【〇〇生命】 特退金脱退 案件作成のご案内", *kws) == KIND_CREATE
+    assert classify("【〇〇生命】 特退金脱退 案件削除のご案内", *kws) == KIND_DELETE
+    assert classify("関係ないメール", *kws) is None
+    deleted = parse_body(KIND_DELETE, "特退金脱退の案件を削除いたしました。\n\n案件番号：T900000000000002\n")
+    assert deleted.case_no == "T900000000000002"
     p = parse_body(KIND_CREATE, "案件番号：T900000000000001\n上記書類を ｻﾝﾌﾟﾙ (ｶ 様へ送付")
     assert p.case_no == "T900000000000001" and p.company_raw == "ｻﾝﾌﾟﾙ (ｶ"
     assert parse_body(KIND_DONE, "本文に番号なし") is None
@@ -588,3 +594,89 @@ def test_run_sync_makes_backup(tmp_path, monkeypatch, norm):
     st = Settings(folder_name="x")
     service.run_sync(st, FakeClient([]), norm, today=date(2026, 11, 12))
     assert (tmp_path / "backup" / "tokutai_20261112.db").exists()
+
+
+# ---------- 案件削除メール ----------
+SUBJ_CREATE = "【〇〇生命】 特退金脱退 案件作成のご案内"
+SUBJ_DELETE = "【〇〇生命】 特退金脱退 案件削除のご案内"
+
+
+def test_delete_mail_cancels_case(tmp_path, monkeypatch, norm):
+    """削除メールの案件は取りやめになり、警告・通知・保険会社への催促の対象から外れる。"""
+    monkeypatch.setenv("TOKUTAI_HOME", str(tmp_path))
+    db.init(f"sqlite:///{tmp_path / 't.db'}")
+    st = Settings(folder_name="x", manager_emails=["a@example.com", ""], insurer_email="ins@example.com")
+    client = FakeClient([
+        mail("m1", SUBJ_CREATE, "案件番号：T2001\n上記書類を ｻﾝﾌﾟﾙ(ｶ 様へ", date(2026, 11, 2)),
+        mail("m2", SUBJ_DELETE, "案件番号：T2001", date(2026, 11, 3)),
+        mail("m3", SUBJ_DELETE, "案件番号：T2999", date(2026, 11, 3)),
+    ])
+    r = service.run_sync(st, client, norm, today=date(2026, 11, 30))
+    assert (r.new_cases, r.cancelled_cases, r.notified, r.errors) == (1, 2, 0, [])
+    assert client.sent == []
+    with db.session() as s:
+        c = s.get(db.Case, "T2001")
+        assert c.status == db.STATUS_CANCELLED and c.cancel_date == date(2026, 11, 3)
+        assert c.note == "取りやめ 2026-11-03：案件削除メール"
+        assert service.collect_reminders(s, st, date(2026, 11, 30)) == []
+        assert service.NOTE_UNSEEN in s.get(db.Case, "T2999").note
+
+
+@pytest.mark.parametrize("fields,status,note,count", [
+    ({"docs_date": date(2026, 11, 4)}, db.STATUS_CANCELLED, service.NOTE_DELETED_AFTER_DOCS, 1),
+    ({"defect_date": date(2026, 11, 4)}, db.STATUS_CANCELLED, service.NOTE_DELETED_AFTER_DOCS, 1),
+    ({"done_date": date(2026, 11, 4)}, db.STATUS_DONE, service.NOTE_DELETED_AFTER_DONE, 0),
+])
+def test_delete_mail_after_progress(tmp_path, norm, fields, status, note, count):
+    db.init(f"sqlite:///{tmp_path / 't.db'}")
+    with db.session() as s:
+        s.add(db.Case(case_no="T1", received_date=date(2026, 11, 2), note="", **fields))
+        s.flush()
+        res = service.SyncResult()
+        service.apply_mail(s, norm, KIND_DELETE, "T1", "", date(2026, 11, 5), res)
+        c = s.get(db.Case, "T1")
+        assert c.status == status and note in c.note and res.cancelled_cases == count
+
+
+def test_delete_mail_keeps_manual_cancel(tmp_path, norm):
+    """先に手で取りやめた案件は、日付も備考も変えない。"""
+    db.init(f"sqlite:///{tmp_path / 't.db'}")
+    with db.session() as s:
+        s.add(db.Case(case_no="T1", received_date=date(2026, 11, 2), note=""))
+        s.flush()
+        c = s.get(db.Case, "T1")
+        service.record_cancel(c, date(2026, 11, 4), "手動")
+        res = service.SyncResult()
+        service.apply_mail(s, norm, KIND_DELETE, "T1", "", date(2026, 11, 5), res)
+        assert (c.cancel_date, c.note, res.cancelled_cases) == (date(2026, 11, 4), "取りやめ 2026-11-04：手動", 0)
+
+
+def test_delete_mail_backfill_after_update(tmp_path, monkeypatch, norm):
+    """前の版が読み飛ばした削除メール（前回の同期より前）を、更新後の初回だけ取り込む。"""
+
+    class SinceClient(FakeClient):  # Graph と同じく、since より前のメールを返さない
+        def fetch_messages(self, folder_id, since, interactive=False):
+            return [m for m in self.msgs if m.received >= since]
+
+    monkeypatch.setenv("TOKUTAI_HOME", str(tmp_path))
+    db.init(f"sqlite:///{tmp_path / 't.db'}")
+    st = Settings(folder_name="x", notify_enabled=False)
+    with db.session() as s:
+        s.add(db.Case(case_no="T3001", received_date=date(2026, 11, 17), note=""))
+        db.set_meta(s, "last_sync", datetime(2026, 11, 27, 10).astimezone().isoformat())
+        s.commit()
+    client = SinceClient([
+        mail("old-done", "〇〇生命：特退金制度申し込み", "案件番号：T5555", date(2026, 11, 18)),
+        mail("del", SUBJ_DELETE, "案件番号：T3001", date(2026, 11, 18)),
+    ])
+    r = service.run_sync(st, client, norm, today=date(2026, 11, 30))
+    assert (r.cancelled_cases, r.done_cases, r.errors) == (1, 0, [])
+    with db.session() as s:
+        assert s.get(db.Case, "T3001").status == db.STATUS_CANCELLED
+        assert s.get(db.Case, "T5555") is None  # さかのぼった期間の、削除以外のメールは取り込まない
+        assert db.get_meta(s, service.META_DELETE_SCANNED) == "1"
+
+
+def test_delete_keyword_is_shared():
+    from tokutai.settings import SHARED_FIELDS
+    assert "kw_delete" in SHARED_FIELDS
