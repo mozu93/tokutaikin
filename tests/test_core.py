@@ -680,3 +680,23 @@ def test_delete_mail_backfill_after_update(tmp_path, monkeypatch, norm):
 def test_delete_keyword_is_shared():
     from tokutai.settings import SHARED_FIELDS
     assert "kw_delete" in SHARED_FIELDS
+
+
+def test_closed_periods():
+    from tokutai import bizdays
+
+    try:
+        bizdays.set_closed_periods("")
+        assert bizdays.business_days_between(date(2026, 12, 28), date(2027, 1, 4)) == 4  # 12/29～31と1/4
+        bizdays.set_closed_periods("12/29～1/3")
+        assert bizdays.business_days_between(date(2026, 12, 28), date(2027, 1, 4)) == 1
+        assert bizdays.business_days_between(date(2027, 12, 28), date(2028, 1, 4)) == 1  # 毎年
+        assert bizdays.add_business_days(date(2026, 12, 28), 1) == date(2027, 1, 4)
+        bizdays.set_closed_periods("２０２７/８/１６〜2027/8/17\n2027/8/19")  # 全角と、その年だけ
+        assert bizdays.business_days_between(date(2027, 8, 13), date(2027, 8, 20)) == 2
+        assert not bizdays.is_closed_day(date(2028, 8, 16))
+    finally:
+        bizdays.set_closed_periods("")
+    for bad in ("年末年始", "13/1～13/3", "1/1～12/31", "2027/1/3～2026/12/29", "12/29～2027/1/3"):
+        with pytest.raises(ValueError):
+            bizdays.parse_closed_periods(bad)
