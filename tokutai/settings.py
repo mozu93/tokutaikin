@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass, field, fields
 
-from . import db, paths
+from . import bizdays, db, paths
 
 
 @dataclass
@@ -18,6 +18,7 @@ class Settings:
     warn_docs_days: int = 7
     warn_process_days: int = 3
     warn_defect_days: int = 7
+    closed_periods: str = ""  # 会社の休業日（1行に1期間）。経過日数などの営業日の計算から除く
     manager_emails: list[str] = field(default_factory=lambda: ["", ""])
     notify_enabled: bool = True
     insurer_email: str = ""  # 書類未着の催促メールの宛先（保険会社）。空なら催促機能は動かない
@@ -55,7 +56,7 @@ class Settings:
 # それ以外（Outlookの接続先、画面の並び順、自動起動など）は、このPCだけの設定。
 SHARED_FIELDS = (
     "kw_create", "kw_done", "kw_delete", "warn_docs_days", "warn_process_days", "warn_defect_days",
-    "manager_emails", "notify_enabled", "insurer_email", "remind_days",
+    "closed_periods", "manager_emails", "notify_enabled", "insurer_email", "remind_days",
     "remind_subject", "remind_intro", "remind_outro",
 )
 SHARED_KEY = "shared_settings"
@@ -82,6 +83,7 @@ def load_shared(s: Settings) -> bool:
         if k in data:
             setattr(s, k, data[k])
     _fix_managers(s)
+    bizdays.set_closed_periods(s.closed_periods)
     return True
 
 
@@ -112,6 +114,7 @@ def load() -> Settings:
     _fix_managers(s)
     if db.is_shared() and not load_shared(s):
         save_shared(s)  # 共有の設定がまだ無いときは、このPCの値を、全員の初期値にする
+    bizdays.set_closed_periods(s.closed_periods)
     return s
 
 

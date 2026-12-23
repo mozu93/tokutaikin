@@ -144,7 +144,7 @@ def main() -> int:
         tenant_id="00000000-0000-0000-0000-000000000000",
         client_id="11111111-1111-1111-1111-111111111111",
         folder_name="特退金", manager_emails=["manager1@example.com", "manager2@example.com"],
-        insurer_email="soudan@example.co.jp", view_filter="未完了のみ", autostart_initialized=True)
+        insurer_email="soudan@example.co.jp", view_filter="未完了のみ", autostart_initialized=True, closed_periods="12/29～1/3")
     settings_mod.save(st)
     db.init()
     seed(today)

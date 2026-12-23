@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from . import autostart
+from . import autostart, bizdays
 from .graph import GraphClient, GraphError
 from .settings import Settings
 
@@ -34,6 +34,8 @@ class SettingsDialog(QDialog):
         self.warn_docs = NoWheelSpinBox(); self.warn_docs.setRange(1, 60); self.warn_docs.setValue(s.warn_docs_days)
         self.warn_proc = NoWheelSpinBox(); self.warn_proc.setRange(1, 60); self.warn_proc.setValue(s.warn_process_days)
         self.warn_defect = NoWheelSpinBox(); self.warn_defect.setRange(1, 60); self.warn_defect.setValue(s.warn_defect_days)
+        self.closed = QPlainTextEdit(s.closed_periods); self.closed.setFixedHeight(80)
+        self.closed.setPlaceholderText("例: 12/29～1/3（毎年）、2026/8/13～2026/8/15（その年だけ）")
         self.mgr1 = QLineEdit(s.manager_emails[0])
         self.mgr2 = QLineEdit(s.manager_emails[1])
         self.notify = QCheckBox("管理職へ警告メールを自動送信する"); self.notify.setChecked(s.notify_enabled)
@@ -65,6 +67,7 @@ class SettingsDialog(QDialog):
                                       ("案件削除メール", self.kw_delete)]),
             ("警告（営業日）", [("書類未着の基準日数", self.warn_docs), ("未処理の基準日数", self.warn_proc),
                                   ("補正待ち（不備連絡後）の基準日数", self.warn_defect)]),
+            ("会社の休業日（土日・祝日のほかに、営業日に数えない日）", [("期間（1行に1つ）", self.closed)]),
             ("通知", [("管理職1の宛先", self.mgr1), ("管理職2の宛先", self.mgr2), ("", self.notify)]),
             ("保険会社への催促（書類未着）", [("保険会社の宛先", self.insurer), ("催促の間隔", self.remind)]),
             ("催促メールの文面（案件の一覧は自動で入ります）",
@@ -97,7 +100,15 @@ class SettingsDialog(QDialog):
             if m and "@" not in m:
                 QMessageBox.warning(self, "設定", f"メールアドレスの形式が正しくありません: {m}")
                 return
+        closed = self.closed.toPlainText().strip()
+        try:
+            bizdays.parse_closed_periods(closed)
+        except ValueError as e:
+            QMessageBox.warning(self, "設定", f"{e}\n「12/29～1/3」や「2026/8/13～2026/8/15」の形で入力してください。")
+            return
         s = self.s
+        s.closed_periods = closed
+        bizdays.set_closed_periods(closed)
         s.insurer_email, s.remind_days = insurer, self.remind.value()
         s.remind_subject = self.r_subject.text().strip()
         s.remind_intro, s.remind_outro = self.r_intro.toPlainText().strip(), self.r_outro.toPlainText().strip()
